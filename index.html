@@ -7,19 +7,25 @@
 <body><main><div class="brand">Print &amp; fill</div><h1>Photo Dot Studio</h1><p class="intro">Turn a photo into a sheet of hollow circles to colour in. Larger dots make the shadows. Your photo stays in this browser.</p>
 <div class="layout"><section class="panel"><h2>Make your template</h2>
 <div class="buttons"><input type="file" id="photo" accept="image/*"><label for="photo" class="pick">Choose photo</label><button id="demo">Try example</button></div><p id="status" class="hint" role="status"></p>
-<label for="spacing">Dot spacing: <output id="spaceVal">2.6</output> mm</label><input id="spacing" type="range" min="1.8" max="4.5" step=".1" value="2.6">
+<label for="mode">Dot style</label><select id="mode"><option value="portrait">Portrait detail · 3 dot sizes</option><option value="classic">Classic · variable dots</option></select>
+<label for="spacing">Dot spacing: <output id="spaceVal">1.4</output> mm</label><input id="spacing" type="range" min="1.1" max="4.5" step=".1" value="1.4">
+<details style="margin-top:16px"><summary>Crop to the face</summary>
+<label for="crop">Crop zoom: <output id="cropVal">1.0</output>×</label><input id="crop" type="range" min="1" max="4" step=".05" value="1">
+<label for="cropX">Horizontal position</label><input id="cropX" type="range" min="0" max="100" value="50" disabled>
+<label for="cropY">Vertical position</label><input id="cropY" type="range" min="0" max="100" value="50" disabled>
+<button id="resetCrop">Reset crop</button></details>
 <label for="contrast">Contrast: <output id="conVal">1.2</output>×</label><input id="contrast" type="range" min=".7" max="2.2" step=".05" value="1.2">
 <label for="size">Paper</label><select id="size"><option>A4</option><option>A3</option></select>
-<p class="hint">Try wider spacing for a thicker pen. Crop in Photos or Lightroom first if you want the subject to fill the page.</p>
+<p class="hint">For faces, zoom until the head fills most of the page. A3 gives you more detail without making dots harder to fill.</p>
 <div class="buttons"><button class="primary" id="pdf">Download PDF</button><button id="print">Print</button><button id="save">Download SVG</button></div>
 <p class="hint">The PDF is sized for the selected paper. Print at actual size. Use SVG for a scalable outline.</p></section>
-<section class="preview"><div class="buttons"><button id="outline" aria-pressed="true">Colouring template</button><button id="filled" aria-pressed="false">Filled preview</button></div><canvas id="view" aria-label="Dot painting preview"></canvas></section>
+<section class="preview"><div class="buttons" role="group" aria-label="Preview"><button id="original" aria-pressed="false">Photo crop</button><button id="outline" aria-pressed="false">Colouring template</button><button id="filled" aria-pressed="true">Filled preview</button></div><canvas id="view" aria-label="Dot painting preview"></canvas></section>
 </div></main><div id="paper" aria-hidden="true"></div>
 <script>
 'use strict';
 const $=id=>document.getElementById(id), clamp=(x,lo,hi)=>Math.min(hi,Math.max(lo,x));
 const ctx=(canvas,opts)=>canvas.getContext('2d',opts);
-let photo, circles=[], artW=0,artH=0,label='Example', showFill=false, landscape=false, stamp=0;
+let photo, circles=[], artW=0,artH=0,label='Example', viewMode="filled", landscape=false, stamp=0;
 function samplePhoto(){
  const c=document.createElement('canvas');c.width=700;c.height=520;const k=ctx(c);
  const sky=k.createLinearGradient(0,0,0,520);sky.addColorStop(0,'#557b91');sky.addColorStop(.66,'#e6c29e');sky.addColorStop(1,'#fdf4e8');k.fillStyle=sky;k.fillRect(0,0,700,520);
@@ -31,36 +37,58 @@ function samplePhoto(){
  k.strokeStyle='#162525';k.lineWidth=12;k.beginPath();k.moveTo(170,452);k.lineTo(180,144);k.moveTo(141,172);k.lineTo(216,172);k.stroke();
  k.lineWidth=3;k.beginPath();k.moveTo(149,170);k.quadraticCurveTo(73,192,0,161);k.moveTo(203,170);k.quadraticCurveTo(436,210,700,146);k.stroke();return c;
 }
-function makeDots(image,spacing,contrast,format){
- const iw=image.naturalWidth||image.width, ih=image.naturalHeight||image.height;
- const ratio=iw/ih, long=format==='A3'?420:297, short=format==='A3'?297:210;
- const landscape=ratio>1, pageW=landscape?long:short, pageH=landscape?short:long;
+function cropBox(image) {
+ const width=image.naturalWidth||image.width,height=image.naturalHeight||image.height;
+ const zoom=Number($('crop').value), w=width/zoom,h=height/zoom;
+ return {x:(width-w)*Number($('cropX').value)/100,y:(height-h)*Number($('cropY').value)/100,w,h};
+}
+function makeDots(image,spacing,contrast,format,mode){
+ const crop=cropBox(image);
+ const ratio=crop.w/crop.h,long=format==='A3'?420:297,short=format==='A3'?297:210;
+ const landscape=ratio>1,pageW=landscape?long:short,pageH=landscape?short:long;
  const w=Math.min(pageW-20,(pageH-20)*ratio), h=w/ratio;
- const cols=Math.max(1,Math.floor(w/spacing)), rows=Math.max(1,Math.floor(h/spacing));
- const c=document.createElement('canvas'); c.width=cols;c.height=rows;const k=ctx(c,{willReadFrequently:true});
- k.fillStyle='#fff';k.fillRect(0,0,cols,rows);k.imageSmoothingQuality='high';k.drawImage(image,0,0,cols,rows);
- const data=k.getImageData(0,0,cols,rows).data, dots=[];
+ const cols=Math.max(1,Math.floor(w/spacing)),rows=Math.max(1,Math.floor(h/spacing));
+ const c=document.createElement('canvas');c.width=cols;c.height=rows;const k=ctx(c,{willReadFrequently:true});
+ k.fillStyle='#fff';k.fillRect(0,0,cols,rows);k.imageSmoothingQuality='high';
+ k.drawImage(image,crop.x,crop.y,crop.w,crop.h,0,0,cols,rows);
+ const data=k.getImageData(0,0,cols,rows).data,dots=[];
  const dx=w/cols,dy=h/rows,rMax=Math.min(dx,dy)*.44;
- for(let y=0;y<rows;y++) for(let x=0;x<cols;x++){
-  const i=4*(y*cols+x), light=(.2126*data[i]+.7152*data[i+1]+.0722*data[i+2])/255;
-  const ink=clamp((.5-light)*contrast+.5,0,1);
-  if(ink<.045)continue;
-  const r=clamp(rMax*Math.sqrt(ink),.23,rMax);
-  dots.push([(x+.5)*dx,(y+.5)*dy,r]);
+ const levels=[0,.15,.46,1],tone=new Float32Array(cols*rows), errors=new Float32Array(cols*rows);
+ for(let i=0;i<tone.length;i++)tone[i]=(.2126*data[i*4]+.7152*data[i*4+1]+.0722*data[i*4+2])/255;
+ const add=(x,y,e)=>{if(x>=0&&x<cols&&y>=0&&y<rows)errors[y*cols+x]+=e};
+ for(let y=0;y<rows;y++){
+  const d=y%2?-1:1;
+  for(let x=d===1?0:cols-1;x>=0&&x<cols;x+=d){
+   const i=y*cols+x,l=tone[i],adj=(tone[y*cols+Math.max(0,x-1)]+tone[y*cols+Math.min(cols-1,x+1)]+tone[Math.max(0,y-1)*cols+x]+tone[Math.min(rows-1,y+1)*cols+x])/4;
+   const ink=clamp((.5-l+(mode==='portrait'?.55*(adj-l):0))*contrast+.5,0,1);
+   let level=ink;
+   if(mode==='portrait'){
+    const mapped=clamp(ink+errors[i],0,1);
+    level=levels.reduce((a,b)=>Math.abs(b-mapped)<Math.abs(a-mapped)?b:a);
+    const e=.67*(mapped-level);
+    add(x+d,y,e*7/16);add(x-d,y+1,e*3/16);add(x,y+1,e*5/16);add(x+d,y+1,e/16);
+   }
+   if(level<.045)continue;
+   const r=mode==='portrait'?rMax*Math.sqrt(level):clamp(rMax*Math.sqrt(level),.23,rMax);
+   dots.push([(x+.5)*dx,(y+.5)*dy,r]);
+  }
  }
- return {w,h,landscape,dots};
+ return {w,h,landscape,dots,cols,rows};
 }
 function update(){
  $('spaceVal').value=Number($('spacing').value).toFixed(1);$('conVal').value=Number($('contrast').value).toFixed(2).replace(/0$/,'');
- const a=makeDots(photo,Number($('spacing').value),Number($('contrast').value),$('size').value);
+ $('cropVal').value=Number($('crop').value).toFixed(2).replace(/0$/,'');
+ $('cropX').disabled=$('cropY').disabled=Number($('crop').value)===1;
+ const a=makeDots(photo,Number($('spacing').value),Number($('contrast').value),$('size').value,$('mode').value);
  artW=a.w;artH=a.h;circles=a.dots;landscape=a.landscape;draw();
- const n=circles.length;$('status').className='hint';$('status').textContent=label+' · '+n.toLocaleString('en-GB')+' circles';$('print').disabled=$('save').disabled=$('pdf').disabled=n===0;
+ const n=circles.length;$('status').className='hint';$('status').textContent=label+' · '+n.toLocaleString('en-GB')+' dots · '+a.cols+' × '+a.rows+' grid';$('print').disabled=$('save').disabled=$('pdf').disabled=n===0;
 }
 function draw(){
- const c=$('view'),scale=1000/Math.max(artW,artH);c.width=Math.max(1,Math.round(artW*scale));c.height=Math.max(1,Math.round(artH*scale));
+ const c=$('view'),scale=1800/Math.max(artW,artH);c.width=Math.max(1,Math.round(artW*scale));c.height=Math.max(1,Math.round(artH*scale));
  const k=ctx(c);k.scale(scale,scale);k.fillStyle='white';k.fillRect(0,0,artW,artH);
- k.fillStyle='#171c18';k.strokeStyle='#8d9690';k.lineWidth=.17;k.beginPath();
- for(const [x,y,r] of circles){k.moveTo(x+r,y);k.arc(x,y,r,0,Math.PI*2)}if(showFill)k.fill();else k.stroke();
+ if(viewMode==='original'){const q=cropBox(photo);k.imageSmoothingQuality='high';k.drawImage(photo,q.x,q.y,q.w,q.h,0,0,artW,artH);return}
+ k.fillStyle='#171c18';k.strokeStyle='#8d9690';k.lineWidth=.15;k.beginPath();
+ for(const [x,y,r] of circles){k.moveTo(x+r,y);k.arc(x,y,r,0,Math.PI*2)}if(viewMode==='filled')k.fill();else k.stroke();
 }
 function outlineSVG(){
  const f=n=>n.toFixed(3);
@@ -70,13 +98,17 @@ function outlineSVG(){
 $('photo').onchange=()=>{
  const file=$('photo').files[0];if(!file)return;const key=++stamp;
  const url=URL.createObjectURL(file), img=new Image();
- img.onload=()=>{URL.revokeObjectURL(url);if(key!==stamp)return;photo=img;label=file.name;update()};
+ img.onload=()=>{URL.revokeObjectURL(url);if(key!==stamp)return;photo=img;label=file.name;resetCrop();update()};
  img.onerror=()=>{URL.revokeObjectURL(url);if(key!==stamp)return;$('status').className='hint error';$('status').textContent='Could not open that image. Export it as a JPG or PNG and try again.'};
  img.src=url;
 };
-$('demo').onclick=()=>{++stamp;photo=samplePhoto();label='Example';$('photo').value='';update()};
-for(const id of ['spacing','contrast','size'])$(id).addEventListener('input',update);
-for(const id of ['outline','filled'])$(id).onclick=()=>{showFill=id==='filled';$('outline').setAttribute('aria-pressed',!showFill);$('filled').setAttribute('aria-pressed',showFill);draw()};
+function resetCrop(){$('crop').value='1';$('cropX').value=$('cropY').value='50'}
+$('resetCrop').onclick=()=>{resetCrop();update()};
+$('demo').onclick=()=>{resetCrop();++stamp;photo=samplePhoto();label='Example';$('photo').value='';update()};
+for(const id of ['spacing','contrast','size','crop','cropX','cropY'])$(id).addEventListener('input',update);
+$('mode').onchange=()=>{$('spacing').value=$('mode').value==='portrait'?'1.4':'2.6';update()};
+const views=['original','outline','filled'];
+for(const id of views)$(id).onclick=()=>{viewMode=id;for(const v of views)$(v).setAttribute('aria-pressed',v===id);draw()};
 $('print').onclick=()=>{$('page').textContent='@page { size: '+$('size').value+' '+(landscape?'landscape':'portrait')+'; margin: 9mm }';$('paper').innerHTML=outlineSVG();window.print()};
 function download(contents,type,extension){
  const u=URL.createObjectURL(new Blob([contents],{type})),a=document.createElement('a');
