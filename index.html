@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob: data:"><title>Photo Dot Studio</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f1ed;color:#1d2221;font:16px system-ui,sans-serif}main{max-width:1120px;margin:auto;padding:32px 20px}h1{font:clamp(2.55rem,7vw,4rem) Georgia,serif;letter-spacing:-.055em;margin:0}h2{font-size:1.2rem;margin:0 0 14px}p{line-height:1.5;margin:.7em 0}.brand{text-transform:uppercase;font-size:.85rem;letter-spacing:.18em;color:#35625a;font-weight:800}.intro{max-width:600px;margin-bottom:28px}.layout{display:grid;grid-template-columns:minmax(245px,310px) 1fr;gap:20px;align-items:start}.panel,.preview{background:white;border:1px solid #d6d7ce;border-radius:15px;padding:18px}.preview{text-align:center;background:#e7ebe5}.buttons{display:flex;gap:8px;flex-wrap:wrap}button,.pick{font:inherit;border:1px solid #b7c5bd;background:white;color:#233932;padding:9px 12px;border-radius:8px;font-weight:650;cursor:pointer}button.primary,.pick{color:white;background:#25473f;border-color:#25473f}button[aria-pressed="true"]{color:white;background:#25473f}button:disabled{opacity:.5;cursor:default}label{display:block;font-weight:650;margin-top:18px}input[type=range]{width:100%;accent-color:#25473f}select{font:inherit;max-width:100%;padding:7px;margin-top:5px;border:1px solid #bac4bd;border-radius:8px;background:#fff}#photo{position:absolute;inline-size:1px;block-size:1px;clip-path:inset(50%)}:focus-visible,#photo:focus-visible+.pick{outline:3px solid #297c60;outline-offset:3px}.pick{margin:0}.hint{font-size:.88rem;color:#4c5a54}canvas{display:block;max-width:100%;max-height:680px;width:auto;height:auto;margin:14px auto 4px;background:white;box-shadow:0 5px 22px #16281d24}#paper{display:none}#status{min-height:1.4em;overflow-wrap:anywhere}#status.error{color:#9a2929}@media(max-width:700px){.layout{grid-template-columns:1fr}main{padding:22px 12px}.panel,.preview{padding:14px}}
+@media print{body{background:white;margin:0}main{display:none}#paper{display:block;break-inside:avoid;margin:auto;text-align:center}#paper svg{display:block;margin:auto}}
+</style><style id="page"></style></head>
+<body><main><div class="brand">Print &amp; fill</div><h1>Photo Dot Studio</h1><p class="intro">Turn a photo into a sheet of hollow circles to colour in. Larger dots make the shadows. Your photo stays in this browser.</p>
+<div class="layout"><section class="panel"><h2>Make your template</h2>
+<div class="buttons"><input type="file" id="photo" accept="image/*"><label for="photo" class="pick">Choose photo</label><button id="demo">Try example</button></div><p id="status" class="hint" role="status"></p>
+<label for="spacing">Dot spacing: <output id="spaceVal">2.6</output> mm</label><input id="spacing" type="range" min="1.8" max="4.5" step=".1" value="2.6">
+<label for="contrast">Contrast: <output id="conVal">1.2</output>×</label><input id="contrast" type="range" min=".7" max="2.2" step=".05" value="1.2">
+<label for="size">Paper</label><select id="size"><option>A4</option><option>A3</option></select>
+<p class="hint">Try wider spacing for a thicker pen. Crop in Photos or Lightroom first if you want the subject to fill the page.</p>
+<div class="buttons"><button class="primary" id="pdf">Download PDF</button><button id="print">Print</button><button id="save">Download SVG</button></div>
+<p class="hint">The PDF is sized for the selected paper. Print at actual size. Use SVG for a scalable outline.</p></section>
+<section class="preview"><div class="buttons"><button id="outline" aria-pressed="true">Colouring template</button><button id="filled" aria-pressed="false">Filled preview</button></div><canvas id="view" aria-label="Dot painting preview"></canvas></section>
+</div></main><div id="paper" aria-hidden="true"></div>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), clamp=(x,lo,hi)=>Math.min(hi,Math.max(lo,x));
+const ctx=(canvas,opts)=>canvas.getContext('2d',opts);
+let photo, circles=[], artW=0,artH=0,label='Example', showFill=false, landscape=false, stamp=0;
+function samplePhoto(){
+ const c=document.createElement('canvas');c.width=700;c.height=520;const k=ctx(c);
+ const sky=k.createLinearGradient(0,0,0,520);sky.addColorStop(0,'#557b91');sky.addColorStop(.66,'#e6c29e');sky.addColorStop(1,'#fdf4e8');k.fillStyle=sky;k.fillRect(0,0,700,520);
+ k.fillStyle='#fff7d8';k.beginPath();k.arc(480,230,62,0,Math.PI*2);k.fill();
+ function hill(col,pts){k.fillStyle=col;k.beginPath();k.moveTo(-10,520);for(const [x,y] of pts)k.lineTo(x,y);k.lineTo(710,520);k.closePath();k.fill()}
+ hill('#809299',[[-10,380],[125,335],[218,372],[350,285],[506,379],[620,309],[710,348]]);
+ hill('#28444b',[[-10,422],[170,365],[292,412],[420,384],[490,422],[710,394]]);
+ hill('#132927',[[-10,503],[125,458],[216,470],[344,430],[506,474],[590,451],[710,480]]);
+ k.strokeStyle='#162525';k.lineWidth=12;k.beginPath();k.moveTo(170,452);k.lineTo(180,144);k.moveTo(141,172);k.lineTo(216,172);k.stroke();
+ k.lineWidth=3;k.beginPath();k.moveTo(149,170);k.quadraticCurveTo(73,192,0,161);k.moveTo(203,170);k.quadraticCurveTo(436,210,700,146);k.stroke();return c;
+}
+function makeDots(image,spacing,contrast,format){
+ const iw=image.naturalWidth||image.width, ih=image.naturalHeight||image.height;
+ const ratio=iw/ih, long=format==='A3'?420:297, short=format==='A3'?297:210;
+ const landscape=ratio>1, pageW=landscape?long:short, pageH=landscape?short:long;
+ const w=Math.min(pageW-20,(pageH-20)*ratio), h=w/ratio;
+ const cols=Math.max(1,Math.floor(w/spacing)), rows=Math.max(1,Math.floor(h/spacing));
+ const c=document.createElement('canvas'); c.width=cols;c.height=rows;const k=ctx(c,{willReadFrequently:true});
+ k.fillStyle='#fff';k.fillRect(0,0,cols,rows);k.imageSmoothingQuality='high';k.drawImage(image,0,0,cols,rows);
+ const data=k.getImageData(0,0,cols,rows).data, dots=[];
+ const dx=w/cols,dy=h/rows,rMax=Math.min(dx,dy)*.44;
+ for(let y=0;y<rows;y++) for(let x=0;x<cols;x++){
+  const i=4*(y*cols+x), light=(.2126*data[i]+.7152*data[i+1]+.0722*data[i+2])/255;
+  const ink=clamp((.5-light)*contrast+.5,0,1);
+  if(ink<.045)continue;
+  const r=clamp(rMax*Math.sqrt(ink),.23,rMax);
+  dots.push([(x+.5)*dx,(y+.5)*dy,r]);
+ }
+ return {w,h,landscape,dots};
+}
+function update(){
+ $('spaceVal').value=Number($('spacing').value).toFixed(1);$('conVal').value=Number($('contrast').value).toFixed(2).replace(/0$/,'');
+ const a=makeDots(photo,Number($('spacing').value),Number($('contrast').value),$('size').value);
+ artW=a.w;artH=a.h;circles=a.dots;landscape=a.landscape;draw();
+ const n=circles.length;$('status').className='hint';$('status').textContent=label+' · '+n.toLocaleString('en-GB')+' circles';$('print').disabled=$('save').disabled=$('pdf').disabled=n===0;
+}
+function draw(){
+ const c=$('view'),scale=1000/Math.max(artW,artH);c.width=Math.max(1,Math.round(artW*scale));c.height=Math.max(1,Math.round(artH*scale));
+ const k=ctx(c);k.scale(scale,scale);k.fillStyle='white';k.fillRect(0,0,artW,artH);
+ k.fillStyle='#171c18';k.strokeStyle='#8d9690';k.lineWidth=.17;k.beginPath();
+ for(const [x,y,r] of circles){k.moveTo(x+r,y);k.arc(x,y,r,0,Math.PI*2)}if(showFill)k.fill();else k.stroke();
+}
+function outlineSVG(){
+ const f=n=>n.toFixed(3);
+ const dots=circles.map(([x,y,r])=>'<circle cx="'+f(x)+'" cy="'+f(y)+'" r="'+f(r)+'"/>').join('');
+ return '<svg xmlns="http://www.w3.org/2000/svg" width="'+f(artW)+'mm" height="'+f(artH)+'mm" viewBox="0 0 '+f(artW)+' '+f(artH)+'"><rect width="100%" height="100%" fill="#fff"/><g fill="none" stroke="#7d857f" stroke-width=".15">'+dots+'</g></svg>';
+}
+$('photo').onchange=()=>{
+ const file=$('photo').files[0];if(!file)return;const key=++stamp;
+ const url=URL.createObjectURL(file), img=new Image();
+ img.onload=()=>{URL.revokeObjectURL(url);if(key!==stamp)return;photo=img;label=file.name;update()};
+ img.onerror=()=>{URL.revokeObjectURL(url);if(key!==stamp)return;$('status').className='hint error';$('status').textContent='Could not open that image. Export it as a JPG or PNG and try again.'};
+ img.src=url;
+};
+$('demo').onclick=()=>{++stamp;photo=samplePhoto();label='Example';$('photo').value='';update()};
+for(const id of ['spacing','contrast','size'])$(id).addEventListener('input',update);
+for(const id of ['outline','filled'])$(id).onclick=()=>{showFill=id==='filled';$('outline').setAttribute('aria-pressed',!showFill);$('filled').setAttribute('aria-pressed',showFill);draw()};
+$('print').onclick=()=>{$('page').textContent='@page { size: '+$('size').value+' '+(landscape?'landscape':'portrait')+'; margin: 9mm }';$('paper').innerHTML=outlineSVG();window.print()};
+function download(contents,type,extension){
+ const u=URL.createObjectURL(new Blob([contents],{type})),a=document.createElement('a');
+ a.href=u;a.download='Dot-Colouring-'+$('size').value+'.'+extension;
+ document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),30000);
+}
+function outlinePDF(){
+ const pt=72/25.4, long=$('size').value==='A3'?420:297, short=$('size').value==='A3'?297:210;
+ const w=(landscape?long:short)*pt,h=(landscape?short:long)*pt;
+ const f=n=>n.toFixed(3), pair=(x,y)=>f(x)+' '+f(y);
+ const ox=(w-artW*pt)/2,oy=(h+artH*pt)/2;
+ const lines=['0.52 G','0.425 w'];
+ for(const [x,y,r] of circles){
+  const cx=ox+x*pt,cy=oy-y*pt,R=r*pt,k=.5522847498*R;
+  lines.push(pair(cx+R,cy)+' m',
+   pair(cx+R,cy+k)+' '+pair(cx+k,cy+R)+' '+pair(cx,cy+R)+' c',
+   pair(cx-k,cy+R)+' '+pair(cx-R,cy+k)+' '+pair(cx-R,cy)+' c',
+   pair(cx-R,cy-k)+' '+pair(cx-k,cy-R)+' '+pair(cx,cy-R)+' c',
+   pair(cx+k,cy-R)+' '+pair(cx+R,cy-k)+' '+pair(cx+R,cy)+' c','s');
+ }
+ const stream=lines.join('\n')+'\n';
+ const objects=['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 '+pair(w,h)+'] /Resources << >> /Contents 4 0 R >>',
+  '<< /Length '+stream.length+' >>\nstream\n'+stream+'endstream'];
+ let body='%PDF-1.4\n';const offset=[0];
+ objects.forEach((obj,i)=>{offset.push(body.length);body+=(i+1)+' 0 obj\n'+obj+'\nendobj\n'});
+ const xref=body.length;
+ body+='xref\n0 '+offset.length+'\n0000000000 65535 f \n';
+ for(const n of offset.slice(1))body+=String(n).padStart(10,'0')+' 00000 n \n';
+ return body+'trailer\n<< /Size '+offset.length+' /Root 1 0 R >>\nstartxref\n'+xref+'\n%%EOF\n';
+}
+$('save').onclick=()=>download(outlineSVG(),'image/svg+xml','svg');
+$('pdf').onclick=()=>download(outlinePDF(),'application/pdf','pdf');
+$('demo').click();
+</script></body></html>
