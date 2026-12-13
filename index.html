@@ -8,7 +8,9 @@
 <div class="layout"><section class="panel"><h2>Make your template</h2>
 <div class="buttons"><input type="file" id="photo" accept="image/*"><label for="photo" class="pick">Choose photo</label><button id="demo">Try example</button></div><p id="status" class="hint" role="status"></p>
 <label for="mode">Dot style</label><select id="mode"><option value="fine">Fine halftone · framed-photo look</option><option value="portrait">Portrait detail · 3 dot sizes</option><option value="classic">Classic · variable dots</option></select>
-<label for="spacing">Dot spacing: <output id="spaceVal">1.0</output> mm</label><input id="spacing" type="range" min=".7" max="4.5" step=".1" value="1.0">
+<label for="spacing">Dot spacing: <output id="spaceVal">1.4</output> mm</label><input id="spacing" type="range" min=".7" max="4.5" step=".1" value="1.4">
+<label for="dotMax">Largest dot: <output id="dotMaxVal">80</output>% of spacing</label><input id="dotMax" type="range" min="60" max="94" step="1" value="80" aria-describedby="dotHelp">
+<p id="dotHelp" class="hint">Lower this for more white space without losing dots. Fine halftone only.</p>
 <details style="margin-top:16px"><summary>Crop to the face</summary>
 <label for="crop">Crop zoom: <output id="cropVal">1.0</output>×</label><input id="crop" type="range" min="1" max="4" step=".05" value="1">
 <label for="cropX">Horizontal position</label><input id="cropX" type="range" min="0" max="100" value="50" disabled>
@@ -42,7 +44,7 @@ function cropBox(image) {
  const zoom=Number($('crop').value), w=width/zoom,h=height/zoom;
  return {x:(width-w)*Number($('cropX').value)/100,y:(height-h)*Number($('cropY').value)/100,w,h};
 }
-function makeDots(image,spacing,contrast,format,mode){
+function makeDots(image,spacing,contrast,format,mode,maxDot=80){
  const crop=cropBox(image);
  const ratio=crop.w/crop.h,long=format==='A3'?420:297,short=format==='A3'?297:210;
  const landscape=ratio>1,pageW=landscape?long:short,pageH=landscape?short:long;
@@ -54,7 +56,7 @@ function makeDots(image,spacing,contrast,format,mode){
  k.fillStyle='#fff';k.fillRect(0,0,cols,rows);k.imageSmoothingQuality='high';
  k.drawImage(image,crop.x,crop.y,crop.w,crop.h,0,0,cols,rows);
  const data=k.getImageData(0,0,cols,rows).data,dots=[];
- const dx=w/cols,dy=h/rows,rMax=Math.min(dx,dy)*(fine?Math.SQRT2*.47:.44);
+ const dx=w/cols,dy=h/rows,rMax=Math.min(dx,dy)*(fine?Math.SQRT2*clamp(maxDot,60,94)/200:.44);
  const levels=[0,.15,.46,1],tone=new Float32Array(cols*rows), errors=new Float32Array(cols*rows);
  for(let i=0;i<tone.length;i++)tone[i]=(.2126*data[i*4]+.7152*data[i*4+1]+.0722*data[i*4+2])/255;
  const add=(x,y,e)=>{if(x>=0&&x<cols&&y>=0&&y<rows)errors[y*cols+x]+=e};
@@ -80,9 +82,11 @@ function makeDots(image,spacing,contrast,format,mode){
 }
 function update(){
  $('spaceVal').value=Number($('spacing').value).toFixed(1);$('conVal').value=Number($('contrast').value).toFixed(2).replace(/0$/,'');
+ $('dotMaxVal').value=$('dotMax').value;
+ $('dotMax').disabled=$('mode').value!=='fine';
  $('cropVal').value=Number($('crop').value).toFixed(2).replace(/0$/,'');
  $('cropX').disabled=$('cropY').disabled=Number($('crop').value)===1;
- const a=makeDots(photo,Number($('spacing').value),Number($('contrast').value),$('size').value,$('mode').value);
+ const a=makeDots(photo,Number($('spacing').value),Number($('contrast').value),$('size').value,$('mode').value,Number($('dotMax').value));
  artW=a.w;artH=a.h;circles=a.dots;landscape=a.landscape;draw();
  const n=circles.length;$('status').className='hint';$('status').textContent=label+' · '+n.toLocaleString('en-GB')+' dots · '+a.cols+' × '+a.rows+' grid';$('print').disabled=$('save').disabled=$('pdf').disabled=$('finishedPdf').disabled=n===0;
 }
@@ -108,8 +112,8 @@ $('photo').onchange=()=>{
 function resetCrop(){$('crop').value='1';$('cropX').value=$('cropY').value='50'}
 $('resetCrop').onclick=()=>{resetCrop();update()};
 $('demo').onclick=()=>{resetCrop();++stamp;photo=samplePhoto();label='Example';$('photo').value='';update()};
-for(const id of ['spacing','contrast','size','crop','cropX','cropY'])$(id).addEventListener('input',update);
-$('mode').onchange=()=>{$('spacing').value=({fine:'1.0',portrait:'1.4',classic:'2.6'})[$('mode').value];update()};
+for(const id of ['spacing','contrast','size','dotMax','crop','cropX','cropY'])$(id).addEventListener('input',update);
+$('mode').onchange=()=>{$('spacing').value=({fine:'1.4',portrait:'1.4',classic:'2.6'})[$('mode').value];update()};
 const views=['original','outline','filled'];
 for(const id of views)$(id).onclick=()=>{viewMode=id;for(const v of views)$(v).setAttribute('aria-pressed',v===id);draw()};
 $('print').onclick=()=>{$('page').textContent='@page { size: '+$('size').value+' '+(landscape?'landscape':'portrait')+'; margin: 9mm }';$('paper').innerHTML=outlineSVG();window.print()};
